@@ -4,8 +4,6 @@ package com.lab.l7;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Spliterator;
-import java.util.function.Consumer;
 
 import static org.slf4j.MDC.remove;
 
@@ -80,16 +78,11 @@ public final class HttpHeaders implements Iterable<HttpHeaders.Header> {
     }
 
 
-    @Override
-    public void forEach(Consumer<? super HttpHeaders.Header> action) {
+    // Writes "Name: value\r\n" for every header, in the order they were added.
+    public void appendTo(StringBuilder sb) {
         for (Header h : headers) {
             sb.append(h.name()).append(": ").append(h.value()).append("\r\n");
         }
-    }
-
-    @Override
-    public Spliterator<HttpHeaders.Header> spliterator() {
-        return headers.toString();
     }
 }
 

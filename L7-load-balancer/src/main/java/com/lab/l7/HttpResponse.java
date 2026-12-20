@@ -2,7 +2,6 @@ package com.lab.l7;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.http.HttpHeaders;
 import java.nio.charset.StandardCharsets;
 
 public record HttpResponse(String version,
@@ -36,7 +35,7 @@ public record HttpResponse(String version,
     // small message by load balancer
 public static HttpResponse plain(int status, String reason, String message) {
         byte[] body = (message + "\n").getBytes(StandardCharsets.UTF_8);
-    com.lab.l7.HttpHeaders h = new com.lab.l7.HttpHeaders();
+    HttpHeaders h = new HttpHeaders();
     h.add("Content-Type", "text/plain; charset=utf-8");
     h.add("Content-Length", String.valueOf(body.length));
     h.add("Connection", "close");
