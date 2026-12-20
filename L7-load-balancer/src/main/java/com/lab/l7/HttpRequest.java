@@ -36,14 +36,8 @@ public String path(){
 
     public void writeTo(OutputStream out) throws IOException {
             StringBuilder sb = new StringBuilder();
-            sb.append(method)
-                    .append(' ')
-                    .append(target)
-                    .append(' ').
-                    append(version).
-                    append(' ').
-                    append(version).
-                    append("\r\n");
+            // Request line: "GET /hello HTTP/1.1"
+            sb.append(method).append(' ').append(target).append(' ').append(version).append("\r\n");
             headers.appendTo(sb);
             sb.append("\r\n");
             out.write(sb.toString().getBytes(StandardCharsets.ISO_8859_1));
