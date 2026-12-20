@@ -1,0 +1,3 @@
+spring:
+  application:
+    name: L7-load-balancer

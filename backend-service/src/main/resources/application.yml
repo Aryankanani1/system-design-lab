@@ -1,0 +1,20 @@
+server:
+  port: 8080
+  # Let in-flight requests finish when the container is stopped (docker stop sends SIGTERM).
+  shutdown: graceful
+
+spring:
+  application:
+    name: backend-service
+  threads:
+    virtual:
+      # Java 21: each request runs on a virtual thread instead of a pooled OS thread.
+      enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+
+lab:
+  # Override per container with the INSTANCE_ID environment variable.
+  instance-id: ${INSTANCE_ID:local}
+  min-delay-ms: ${MIN_DELAY_MS:100}
+  max-delay-ms: ${MAX_DELAY_MS:300}

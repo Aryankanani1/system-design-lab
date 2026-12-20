@@ -1,0 +1,40 @@
+# Step 0: three copies of the same service, each on its own host port.
+#   docker compose up --build -d
+#   curl localhost:9001/hello ; curl localhost:9002/hello ; curl localhost:9003/hello
+#
+# Later steps add the load balancers, Postgres, Redis and the queue to this file.
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: backend-service/Dockerfile
+  # No shared `image:` tag: Compose builds services in parallel, and three builds
+  # writing the same tag collide ("already exists"). Each service gets its own tag;
+  # the layers are cached, so it is still built only once.
+  restart: unless-stopped
+  mem_limit: 512m
+
+services:
+  backend-1:
+    <<: *backend
+    container_name: backend-1
+    environment:
+      INSTANCE_ID: backend-1
+    ports:
+      - "9001:8080"
+
+  backend-2:
+    <<: *backend
+    container_name: backend-2
+    environment:
+      INSTANCE_ID: backend-2
+    ports:
+      - "9002:8080"
+
+  backend-3:
+    <<: *backend
+    container_name: backend-3
+    environment:
+      INSTANCE_ID: backend-3
+    ports:
+      - "9003:8080"
