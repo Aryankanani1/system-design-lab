@@ -14,6 +14,11 @@ public class HttpParser {
     }
 
     public static HttpRequest parseRequest(InputStream in) throws IOException {
+        return parseRequest(in, OutputStream.nullOutputStream());
+    }
+
+    // toClient is only used to answer "Expect: 100-continue" before reading the body.
+    public static HttpRequest parseRequest(InputStream in, OutputStream toClient) throws IOException {
         String line = readLine(in, true);
 
         // clients may send stray empty lines
@@ -31,11 +36,36 @@ public class HttpParser {
             throw new HttpParseException(400, "malformed request line: " + line);
         }
         HttpHeaders headers = readHeaders(in);
+        boolean hasBody = headers.contains("Content-Length") || headers.contains("Transfer-Encoding");
+        if (hasBody && "HTTP/1.1".equals(parts[2]) && headers.hasToken("Expect", "100-continue")) {
+            // The client holds its body back until it sees a 100. We buffer the whole body
+            // before forwarding, so we answer it here instead of waiting for the backend.
+            toClient.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+            toClient.flush();
+        }
+        // The backend gets the complete body in one go, so it must not send its own 100.
+        headers.remove("Expect");
         byte[] body = readBody(in, headers, false);
         return new HttpRequest(parts[0], parts[1], parts[2], headers, body);
     }
 
     public static HttpResponse parserResponse(InputStream in, String requestMethod) throws IOException {
+        try {
+            while (true) {
+                HttpResponse response = readResponse(in, requestMethod);
+                // 1xx (100 Continue, 103 Early Hints) are interim: the real response follows on the
+                // same connection. 101 is final: after it the connection is no longer HTTP.
+                if (response.status() / 100 != 1 || response.status() == 101) {
+                    return response;
+                }
+            }
+        } catch (HttpParseException e) {
+            // A malformed response is the backend's fault, not the client's: 502 Bad Gateway.
+            throw new HttpParseException(502, "bad response from backend: " + e.getMessage());
+        }
+    }
+
+    private static HttpResponse readResponse(InputStream in, String requestMethod) throws IOException {
         String line  = readLine(in, false);
 
         // "HTTP/1.1 200 OK"
