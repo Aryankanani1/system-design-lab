@@ -29,7 +29,7 @@
     <modules>
         <module>backend-service</module>
         <module>l4-load-balancer</module>
-        <module>L7-load-balancer</module>
+        <module>l7-load-balancer</module>
     </modules>
 
 

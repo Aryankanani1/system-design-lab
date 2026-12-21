@@ -5,8 +5,6 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
-import static org.slf4j.MDC.remove;
-
 public final class HttpHeaders implements Iterable<HttpHeaders.Header> {
 
 
