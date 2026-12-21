@@ -14,7 +14,7 @@ class HttpRequestTest {
         var headers = new HttpHeaders();
         headers.add("Host", "backend-1");
         headers.add("Content-Length", "2");
-        var request = new HttpRequest("POST", "HTTP/1.1", "/users?id=42", headers,
+        var request = new HttpRequest("POST", "/users?id=42", "HTTP/1.1", headers,
                 "hi".getBytes(StandardCharsets.UTF_8));
 
         var out = new ByteArrayOutputStream();

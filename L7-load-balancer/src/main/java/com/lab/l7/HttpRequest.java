@@ -4,10 +4,11 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
+// Components are in request-line order ("GET /hello HTTP/1.1"), so the parser can pass parts[0..2] straight in.
 public record  HttpRequest(
         String method,
-        String version,
         String target,
+        String version,
         HttpHeaders headers,
         byte[] body) {
 

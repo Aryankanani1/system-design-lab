@@ -1,4 +1,212 @@
 package com.lab.l7;
 
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
 public class HttpParser {
+
+    static final int MAX_LINE_BYTES = 8 * 1024;
+    static  final int MAX_HEADERS = 100;
+    static  final int MAX_BODY_BYTES = 10 * 1024 * 1024;
+
+    private HttpParser() {
+    }
+
+    public static HttpRequest parseRequest(InputStream in) throws IOException {
+        String line = readLine(in, true);
+
+        // clients may send stray empty lines
+        // between keep-alive requests;
+        // skip them
+        while (line != null && line.isEmpty()) {
+            line = readLine(in, true);
+        }
+        if (line == null) {
+            return null;
+        }
+        // "GET /users/42 HTTP/1.1" -> exactly 3 parts separated by single spaces
+        String[] parts = line.split(" ", -1);
+        if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || !parts[2].startsWith("HTTP/1.")) {
+            throw new HttpParseException(400, "malformed request line: " + line);
+        }
+        HttpHeaders headers = readHeaders(in);
+        byte[] body = readBody(in, headers, false);
+        return new HttpRequest(parts[0], parts[1], parts[2], headers, body);
+    }
+
+    public static HttpResponse parserResponse(InputStream in, String requestMethod) throws IOException {
+        String line  = readLine(in, false);
+
+        // "HTTP/1.1 200 OK"
+
+        String[] parts = line.split(" ", 3);
+        if(parts.length < 2 || !parts[0].startsWith("HTTP/1.")) {
+            throw new HttpParseException(502, "malformed request line: " + line);
+        }
+        int status ;
+        try{
+            status = Integer.parseInt(parts[1]);
+        }
+        catch(NumberFormatException e){
+            throw new HttpParseException(502, "bad status code: " + parts[1]);
+        }
+        String reason;
+        if(parts.length == 3){
+             reason = parts[2];
+        }else{
+            reason = "";
+        }
+        HttpHeaders headers = readHeaders(in);
+        boolean noBody = "HEAD".equals(requestMethod) || status / 100 == 1 || status == 204 || status == 304;
+        byte[] body = noBody ? new byte[0] : readBody(in, headers, true);
+        return new HttpResponse(parts[0], status, reason, headers, body);
+    }
+
+    // headers
+    private static HttpHeaders readHeaders(InputStream in) throws IOException{
+        HttpHeaders headers = new HttpHeaders();
+        while(true){
+            String line  = readLine(in ,false);
+            if(line.isEmpty()){
+                return headers;
+            }
+
+            if(headers.size() >= MAX_HEADERS){
+                throw new HttpParseException(431, "more than  " + MAX_HEADERS + " headers");
+            }
+            if(line.charAt(0) == ' ' || line.charAt(0) == '\t' ){
+                throw new HttpParseException(400, "folded header lines are not allowed");
+            }
+            int colon = line.indexOf(':');                       // split on the FIRST colon only:
+            if (colon <= 0) {                                    // "Host: localhost:8080"
+                throw new HttpParseException(400, "malformed header: " + line);
+            }
+            String name = line.substring(0, colon);
+            if (!name.equals(name.strip()) || name.contains(" ")) {
+                // "Content-Length : 5" must be rejected: proxies and servers that read it
+                // differently are how request-smuggling attacks work.
+                throw new HttpParseException(400, "whitespace in header name: " + name);
+            }
+            headers.add(name, line.substring(colon + 1).strip());
+        }
+    }
+
+    // body
+    private static byte[] readBody(InputStream in, HttpHeaders headers, boolean isResponse) throws IOException {
+        String transferEncoding = headers.get("Transfer-Encoding");
+        List<String> lengths = headers.getAll("Content-Length");
+
+        if(transferEncoding != null){
+            if(!lengths.isEmpty()){
+                throw new HttpParseException(400, "both Transfer-Encoding and Content-Length");
+            }
+            if(!headers.hasToken("Transfer-Encoding", "chunked")){
+                throw new HttpParseException(501, "malformed request line: " + transferEncoding);
+            }
+            byte[] body = readChunked(in);
+            headers.remove("Transfer-Encoding");
+            headers.set("Content-Length", String.valueOf(body.length));
+            return body;
+        }
+        if (!lengths.isEmpty()) {
+            long length = parseContentLength(lengths);
+            byte[] body = in.readNBytes((int) length);
+            if (body.length < length) {
+                throw new EOFException("connection closed after " + body.length + " of " + length + " body bytes");
+            }
+            return body;
+        }
+        if (isResponse) {
+            byte[] body = in.readNBytes(MAX_BODY_BYTES + 1);     // read until the backend closes
+            if (body.length > MAX_BODY_BYTES) {
+                throw new HttpParseException(502, "response body over " + MAX_BODY_BYTES + " bytes");
+            }
+            headers.set("Content-Length", String.valueOf(body.length));
+            return body;
+        }
+        return new byte[0];
+    }
+
+    private static long parseContentLength(List<String> values) throws IOException {
+        long length = -1;
+        for (String v : values) {                              // repeated headers must all agree
+            long n;
+            try {
+                n = Long.parseLong(v.strip());
+            } catch (NumberFormatException e) {
+                throw new HttpParseException(400, "bad Content-Length: " + v);
+            }
+            if (n < 0 || (length >= 0 && n != length)) {
+                throw new HttpParseException(400, "bad or conflicting Content-Length: " + values);
+            }
+            length = n;
+        }
+        if (length > MAX_BODY_BYTES) {
+            throw new HttpParseException(413, "body of " + length + " bytes is over the limit");
+        }
+        return length;
+    }
+
+
+    private static byte[] readChunked(InputStream in) throws IOException {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        while (true) {
+            String sizeLine = readLine(in, false);
+            int semicolon = sizeLine.indexOf(';');               // ignore chunk extensions
+            String hex = (semicolon >= 0 ? sizeLine.substring(0, semicolon) : sizeLine).strip();
+            int size;
+            try {
+                size = Integer.parseInt(hex, 16);
+            } catch (NumberFormatException e) {
+                throw new HttpParseException(400, "bad chunk size: " + sizeLine);
+            }
+            if (size < 0 || body.size() + (long) size > MAX_BODY_BYTES) {
+                throw new HttpParseException(413, "chunked body over the limit");
+            }
+            if (size == 0) {
+                while (!readLine(in, false).isEmpty()) {
+                    // skip trailer headers
+                }
+                return body.toByteArray();
+            }
+            byte[] chunk = in.readNBytes(size);
+            if (chunk.length < size) {
+                throw new EOFException("connection closed inside a chunk");
+            }
+            body.write(chunk);
+            if (!readLine(in, false).isEmpty()) {
+                throw new HttpParseException(400, "missing CRLF after chunk");
+            }
+        }
+    }
+
+
+
+    // read one line
+    static String readLine(InputStream in, boolean eofOk) throws IOException {
+        ByteArrayOutputStream line = new ByteArrayOutputStream(64);
+        while(true) {
+            int b = in.read();
+            if(b == -1){
+                    if(eofOk && line.size() == 0){
+                        return null;
+                    }
+                    throw new EOFException("Connection closed in the middle of the line");
+            }
+            if(b == '\n'){
+                break;
+            }
+            if(line.size() >= MAX_LINE_BYTES){
+                throw new HttpParseException(431,"line longer than " + HttpParser.MAX_LINE_BYTES + " bytes ");
+            }
+            line.write(b);
+        }
+        byte[] bytes = line.toByteArray();
+        int len = bytes.length;
+        if(len > 0 && bytes[len -1] == '\r'){
+            len--;
+        }
+        return new String(bytes, 0, len, StandardCharsets.ISO_8859_1);
+    }
 }
