@@ -20,13 +20,11 @@ public class ClientHandler {
     static final List<String> HOP_BY_HOP = List.of(
             "Connection", "Proxy-Connection", "Keep-Alive", "TE", "Transfer-Encoding", "Upgrade");
 
-    private final List<Backend> backends;
-    private final Strategy strategy;
+    private final Router router;
     private final BackendClient backendClient;
 
-    ClientHandler(List<Backend> backends, Strategy strategy, BackendClient backendClient) {
-        this.backends = backends;
-        this.strategy = strategy;
+    ClientHandler(Router router, BackendClient backendClient) {
+        this.router = router;
         this.backendClient = backendClient;
     }
 
@@ -83,11 +81,16 @@ public class ClientHandler {
         }
     }
 
-    // Tries backends in strategy order until one can be reached. Only Unreachable moves on to the next
-    // backend; once the request was sent, a failure is final (502, or 504 for a timeout): it may have run.
+    // Routes the request to a pool, then tries that pool's backends in strategy order until one can be
+    // reached. Only Unreachable moves on to the next backend; once the request was sent, a failure is
+    // final (502, or 504 for a timeout): it may have run.
     HttpResponse forward(HttpRequest req) {
-        for (int attempt = 0; attempt < backends.size(); attempt++) {
-            Backend b = strategy.pick(backends);
+        Pool pool = router.route(req.path());                    // path() drops the query string
+        if (pool == null) {
+            return error(404, "no route for " + req.path());
+        }
+        for (int attempt = 0; attempt < pool.backends().size(); attempt++) {
+            Backend b = pool.next();
             try {
                 return backendClient.send(b, req);
             } catch (BackendClient.Unreachable e) {
@@ -100,7 +103,7 @@ public class ClientHandler {
                 return error(502, b + " failed mid-request: " + e.getMessage());
             }
         }
-        return error(502, "no backend reachable");
+        return error(502, "no backend in pool " + pool.name() + " reachable");
     }
 
     static void stripHopByHop(HttpHeaders headers) {
@@ -116,6 +119,7 @@ public class ClientHandler {
     static HttpResponse error(int status, String message) {
         String reason = switch (status) {
             case 400 -> "Bad Request";
+            case 404 -> "Not Found";
             case 413 -> "Content Too Large";
             case 431 -> "Request Header Fields Too Large";
             case 501 -> "Not Implemented";

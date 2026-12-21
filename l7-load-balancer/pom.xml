@@ -14,7 +14,13 @@
     <description>Step 2: an HTTP (layer 7) load balancer in plain Java, with its own HTTP/1.1 parser</description>
 
     <dependencies>
-        <!-- No runtime dependencies, like the L4 balancer. junit-jupiter includes @ParameterizedTest. -->
+        <!-- The only runtime dependency: reads routes.yml. Version comes from the Spring Boot BOM. -->
+        <dependency>
+            <groupId>org.yaml</groupId>
+            <artifactId>snakeyaml</artifactId>
+        </dependency>
+
+        <!-- junit-jupiter includes @ParameterizedTest. -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

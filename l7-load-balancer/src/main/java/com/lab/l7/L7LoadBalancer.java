@@ -1,29 +1,67 @@
 package com.lab.l7;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.Executors;
 
 // Entry point: accept client connections and hand each one to the ClientHandler on its own virtual thread.
 //   ClientHandler  the request loop for one client connection, and the retry across backends
+//   Router         which pool a path goes to (routes.yml)
 //   BackendClient  one request to one backend
-//   Strategy       which backend is next (RoundRobin)
+//   Strategy       which backend in a pool is next (RoundRobin)
 public class L7LoadBalancer {
 
     private final ClientHandler handler;
 
+    L7LoadBalancer(Router router, int backendTimeoutMs) {
+        this.handler = new ClientHandler(router, new BackendClient(backendTimeoutMs));
+    }
+
+    // One catch-all route to these backends, for when routing doesn't matter.
     L7LoadBalancer(List<Backend> backends, int backendTimeoutMs) {
-        this.handler = new ClientHandler(backends, new RoundRobin(), new BackendClient(backendTimeoutMs));
+        this(Router.single(backends), backendTimeoutMs);
     }
 
     public static void main(String[] args) throws IOException {
         int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8081"));
-        List<Backend> backends = Backend.parseList(
-                System.getenv().getOrDefault("BACKENDS", "localhost:9001,localhost:9002,localhost:9003"));
-        System.err.println("L7 load balancer on :" + port + " -> " + backends);
-        new L7LoadBalancer(backends, 10_000).serve(new ServerSocket(port));
+        Router router;
+        try {
+            router = loadRoutes();
+        } catch (IOException | RuntimeException e) {
+            // A bad routes file should say what's wrong in one line, not as a stack trace.
+            System.err.println("cannot load routes: " + e.getMessage());
+            System.exit(1);
+            return;
+        }
+        System.err.print("L7 load balancer on :" + port + "\n" + router);
+        new L7LoadBalancer(router, 10_000).serve(new ServerSocket(port));
+    }
+
+    // ROUTES=/path/to/routes.yml if set (e.g. mounted into a container), else the routes.yml in the jar.
+    static Router loadRoutes() throws IOException {
+        String file = System.getenv("ROUTES");
+        if (file != null) {
+            if (!Files.isReadable(Path.of(file))) {
+                throw new IllegalStateException("ROUTES=" + file + " is not a readable file");
+            }
+            try (Reader r = Files.newBufferedReader(Path.of(file))) {
+                return Router.fromYaml(r);
+            }
+        }
+        try (InputStream in = L7LoadBalancer.class.getResourceAsStream("/routes.yml")) {
+            if (in == null) {
+                throw new IllegalStateException("routes.yml is not on the classpath and ROUTES is not set");
+            }
+            return Router.fromYaml(new InputStreamReader(in, StandardCharsets.UTF_8));
+        }
     }
 
     void serve(ServerSocket server) throws IOException {

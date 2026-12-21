@@ -1,20 +1,24 @@
 package com.lab.l7;
 
-import java.util.Arrays;
-import java.util.List;
-
 // One upstream server.
 record Backend(String host, int port) {
 
-    // "localhost:9001,localhost:9002" -> two backends
-    static List<Backend> parseList(String csv) {
-        return Arrays.stream(csv.split(","))
-                .map(String::strip)
-                .map(hostPort -> {
-                    int colon = hostPort.lastIndexOf(':');
-                    return new Backend(hostPort.substring(0, colon), Integer.parseInt(hostPort.substring(colon + 1)));
-                })
-                .toList();
+    // "localhost:9001" -> Backend("localhost", 9001)
+    static Backend parse(String hostPort) {
+        int colon = hostPort.lastIndexOf(':');
+        if (colon <= 0 || colon == hostPort.length() - 1) {
+            throw new IllegalArgumentException("expected host:port, got \"" + hostPort + "\"");
+        }
+        int port;
+        try {
+            port = Integer.parseInt(hostPort.substring(colon + 1));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("bad port in \"" + hostPort + "\"");
+        }
+        if (port < 1 || port > 65_535) {
+            throw new IllegalArgumentException("port out of range in \"" + hostPort + "\"");
+        }
+        return new Backend(hostPort.substring(0, colon), port);
     }
 
     @Override

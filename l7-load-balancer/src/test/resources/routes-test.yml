@@ -1,0 +1,11 @@
+# A small config for RouterTest. The hosts are never contacted.
+pools:
+  api:    [api-1:8080, api-2:8080]
+  static: [static-1:8080]
+  unused: [spare-1:8080]
+
+routes:
+  - prefix: /
+    pool: static
+  - prefix: /api
+    pool: api

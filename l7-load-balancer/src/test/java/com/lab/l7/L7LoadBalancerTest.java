@@ -72,8 +72,11 @@ class L7LoadBalancerTest {
 
     // Starts a balancer on a free port and returns a client connected to it.
     Socket balancer(List<Backend> backends, int backendTimeoutMs) throws IOException {
+        return balancer(new L7LoadBalancer(backends, backendTimeoutMs));
+    }
+
+    Socket balancer(L7LoadBalancer lb) throws IOException {
         var server = new ServerSocket(0);
-        var lb = new L7LoadBalancer(backends, backendTimeoutMs);
         Thread.ofVirtual().start(() -> {
             try {
                 lb.serve(server);
@@ -216,5 +219,54 @@ class L7LoadBalancerTest {
         assertThat(r.status()).isEqualTo(505);
         assertThat(r.reason()).isEqualTo("HTTP Version Not Supported");
         assertThat(a.received).isEmpty();
+    }
+
+    // --- path routing (routes.yml) ---
+
+    static Router routes(String yaml) {
+        return Router.fromYaml(new java.io.StringReader(yaml));
+    }
+
+    @Test
+    void requestsAreRoutedByPathOnOneKeepAliveConnection() throws IOException {
+        var users = backend("USERS");
+        var rest = backend("REST");
+        Socket client = balancer(new L7LoadBalancer(routes("""
+                pools:
+                  users: [%s]
+                  rest:  [%s]
+                routes:
+                  - {prefix: /, pool: rest}
+                  - {prefix: /users, pool: users}
+                """.formatted(users.backend(), rest.backend())), 2_000));
+        InputStream in = new BufferedInputStream(client.getInputStream());
+
+        List<String> servedBy = new ArrayList<>();
+        for (String target : List.of("/users/42?fields=name", "/hello", "/usersettings", "/users")) {
+            send(client, "GET " + target + " HTTP/1.1\r\nHost: lb\r\n\r\n");
+            servedBy.add(body(HttpParser.parseResponse(in, "GET")));
+        }
+
+        assertThat(servedBy).containsExactly("USERS", "REST", "REST", "USERS");
+        assertThat(users.received.getFirst().target()).isEqualTo("/users/42?fields=name");   // query kept
+    }
+
+    @Test
+    void pathWithNoRouteIs404AndNoBackendIsContacted() throws IOException {
+        var users = backend("USERS");
+        Socket client = balancer(new L7LoadBalancer(routes("""
+                pools: {users: [%s]}
+                routes: [{prefix: /users, pool: users}]
+                """.formatted(users.backend())), 2_000));
+        InputStream in = new BufferedInputStream(client.getInputStream());
+
+        send(client, GET);                                     // GET /hello
+        HttpResponse r = HttpParser.parseResponse(in, "GET");
+
+        assertThat(r.status()).isEqualTo(404);
+        assertThat(r.reason()).isEqualTo("Not Found");
+        assertThat(users.received).isEmpty();
+        send(client, "GET /users/1 HTTP/1.1\r\nHost: lb\r\n\r\n");   // the connection is still usable
+        assertThat(HttpParser.parseResponse(in, "GET").status()).isEqualTo(200);
     }
 }

@@ -1,0 +1,17 @@
+# Where each request goes. The longest matching prefix wins, compared on whole path segments:
+# /users matches /users and /users/42, not /usersettings. The order of routes doesn't matter.
+# Paths no route matches get 404. Override this file with ROUTES=/path/to/routes.yml.
+
+pools:
+  users:  [localhost:9001, localhost:9002]
+  orders: [localhost:9003]
+  canary: [localhost:9003]    # not routed yet
+  all:    [localhost:9001, localhost:9002, localhost:9003]
+
+routes:
+  - prefix: /users
+    pool: users
+  - prefix: /orders
+    pool: orders
+  - prefix: /                 # catch-all: /hello, /health, ...
+    pool: all
