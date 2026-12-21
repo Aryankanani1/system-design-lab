@@ -36,6 +36,11 @@ public class HttpParser {
             throw new HttpParseException(400, "malformed request line: " + line);
         }
         HttpHeaders headers = readHeaders(in);
+        // RFC 9112 §3.2: HTTP/1.1 needs a Host, and more than one is always an error.
+        int hosts = headers.getAll("Host").size();
+        if (hosts > 1 || (hosts == 0 && "HTTP/1.1".equals(parts[2]))) {
+            throw new HttpParseException(400, "expected exactly one Host header, got " + hosts);
+        }
         boolean hasBody = headers.contains("Content-Length") || headers.contains("Transfer-Encoding");
         if (hasBody && "HTTP/1.1".equals(parts[2]) && headers.hasToken("Expect", "100-continue")) {
             // The client holds its body back until it sees a 100. We buffer the whole body
@@ -131,8 +136,11 @@ public class HttpParser {
             if(!lengths.isEmpty()){
                 throw new HttpParseException(400, "both Transfer-Encoding and Content-Length");
             }
-            if(!headers.hasToken("Transfer-Encoding", "chunked")){
-                throw new HttpParseException(501, "malformed request line: " + transferEncoding);
+            // Only plain "chunked". "chunked, gzip" would leave gzip bytes the backend can't know about,
+            // and any coding list two parsers could read differently is a request-smuggling risk.
+            List<String> codings = headers.getAll("Transfer-Encoding");
+            if (codings.size() != 1 || !codings.get(0).equalsIgnoreCase("chunked")) {
+                throw new HttpParseException(501, "unsupported Transfer-Encoding: " + codings);
             }
             byte[] body = readChunked(in);
             headers.remove("Transfer-Encoding");
@@ -161,13 +169,16 @@ public class HttpParser {
     private static long parseContentLength(List<String> values) throws IOException {
         long length = -1;
         for (String v : values) {                              // repeated headers must all agree
-            long n;
-            try {
-                n = Long.parseLong(v.strip());
-            } catch (NumberFormatException e) {
+            if (!onlyDigits(v, false)) {
                 throw new HttpParseException(400, "bad Content-Length: " + v);
             }
-            if (n < 0 || (length >= 0 && n != length)) {
+            long n;
+            try {
+                n = Long.parseLong(v);
+            } catch (NumberFormatException e) {                // only digits, so it overflowed a long
+                throw new HttpParseException(413, "Content-Length too large: " + v);
+            }
+            if (length >= 0 && n != length) {
                 throw new HttpParseException(400, "bad or conflicting Content-Length: " + values);
             }
             length = n;
@@ -185,13 +196,16 @@ public class HttpParser {
             String sizeLine = readLine(in, false);
             int semicolon = sizeLine.indexOf(';');               // ignore chunk extensions
             String hex = (semicolon >= 0 ? sizeLine.substring(0, semicolon) : sizeLine).strip();
+            if (!onlyDigits(hex, true)) {
+                throw new HttpParseException(400, "bad chunk size: " + sizeLine);
+            }
             int size;
             try {
                 size = Integer.parseInt(hex, 16);
-            } catch (NumberFormatException e) {
-                throw new HttpParseException(400, "bad chunk size: " + sizeLine);
+            } catch (NumberFormatException e) {                // only hex digits, so it overflowed an int
+                throw new HttpParseException(413, "chunk size too large: " + sizeLine);
             }
-            if (size < 0 || body.size() + (long) size > MAX_BODY_BYTES) {
+            if (body.size() + (long) size > MAX_BODY_BYTES) {
                 throw new HttpParseException(413, "chunked body over the limit");
             }
             if (size == 0) {
@@ -209,6 +223,23 @@ public class HttpParser {
                 throw new HttpParseException(400, "missing CRLF after chunk");
             }
         }
+    }
+
+    // ASCII digits only (plus a-f/A-F when hex). Long.parseLong alone would also accept "+5" and "-0",
+    // and if we read a length differently from the backend, they disagree on where the body ends.
+    private static boolean onlyDigits(String s, boolean hex) {
+        if (s.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean digit = c >= '0' && c <= '9';
+            boolean hexLetter = hex && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'));
+            if (!digit && !hexLetter) {
+                return false;
+            }
+        }
+        return true;
     }
 
 
