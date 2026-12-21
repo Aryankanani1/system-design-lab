@@ -131,14 +131,14 @@ public class L7LoadBalancer {
                 OutputStream out = new BufferedOutputStream(socket.getOutputStream());
                 req.writeTo(out);
                 out.flush();
-                HttpResponse res = HttpParser.parserResponse(new BufferedInputStream(socket.getInputStream()), req.method());
+                HttpResponse res = HttpParser.parseResponse(new BufferedInputStream(socket.getInputStream()), req.method());
                 System.err.printf("%s %s -> %s %d %dms%n",
                         req.method(), req.target(), b, res.status(), (System.nanoTime() - start) / 1_000_000);
                 return res;
             } catch (SocketTimeoutException e) {
                 return error(504, b + " did not answer within " + backendTimeoutMs + " ms");
             } catch (HttpParseException e) {
-                return error(e.status(), e.getMessage());             // 502 from parserResponse
+                return error(e.status(), e.getMessage());             // 502 from parseResponse
             } catch (IOException e) {
                 return error(502, b + " failed mid-request: " + e.getMessage());
             }
@@ -164,6 +164,7 @@ public class L7LoadBalancer {
             case 501 -> "Not Implemented";
             case 502 -> "Bad Gateway";
             case 504 -> "Gateway Timeout";
+            case 505 -> "HTTP Version Not Supported";
             default -> "Error";
         };
         return HttpResponse.plain(status, reason, message);

@@ -32,8 +32,13 @@ public class HttpParser {
         }
         // "GET /users/42 HTTP/1.1" -> exactly 3 parts separated by single spaces
         String[] parts = line.split(" ", -1);
-        if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || !parts[2].startsWith("HTTP/1.")) {
+        if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || !isHttpVersion(parts[2])) {
             throw new HttpParseException(400, "malformed request line: " + line);
+        }
+        // Well-formed but not what we speak (HTTP/2.0, HTTP/0.9): 505. RFC 9112 would let us read HTTP/1.2
+        // as 1.1, but we only accept the two versions we actually implement.
+        if (!isSupportedVersion(parts[2])) {
+            throw new HttpParseException(505, "unsupported HTTP version: " + parts[2]);
         }
         HttpHeaders headers = readHeaders(in);
         // RFC 9112 §3.2: HTTP/1.1 needs a Host, and more than one is always an error.
@@ -54,7 +59,7 @@ public class HttpParser {
         return new HttpRequest(parts[0], parts[1], parts[2], headers, body);
     }
 
-    public static HttpResponse parserResponse(InputStream in, String requestMethod) throws IOException {
+    public static HttpResponse parseResponse(InputStream in, String requestMethod) throws IOException {
         try {
             while (true) {
                 HttpResponse response = readResponse(in, requestMethod);
@@ -76,15 +81,16 @@ public class HttpParser {
         // "HTTP/1.1 200 OK"
 
         String[] parts = line.split(" ", 3);
-        if(parts.length < 2 || !parts[0].startsWith("HTTP/1.")) {
-            throw new HttpParseException(502, "malformed request line: " + line);
+        if (parts.length < 2 || !isSupportedVersion(parts[0])) {
+            throw new HttpParseException(502, "malformed status line: " + line);
         }
-        int status ;
-        try{
-            status = Integer.parseInt(parts[1]);
-        }
-        catch(NumberFormatException e){
+        // Exactly three digits, 100-599 (RFC 9110 §15). parseInt alone would take "+20" or "2000".
+        if (parts[1].length() != 3 || !onlyDigits(parts[1], false)) {
             throw new HttpParseException(502, "bad status code: " + parts[1]);
+        }
+        int status = Integer.parseInt(parts[1]);
+        if (status < 100 || status > 599) {
+            throw new HttpParseException(502, "status code out of range: " + status);
         }
         String reason;
         if(parts.length == 3){
@@ -209,8 +215,12 @@ public class HttpParser {
                 throw new HttpParseException(413, "chunked body over the limit");
             }
             if (size == 0) {
+                // Skip trailer fields, but not forever: they count against the same limit as headers.
+                int trailers = 0;
                 while (!readLine(in, false).isEmpty()) {
-                    // skip trailer headers
+                    if (++trailers > MAX_HEADERS) {
+                        throw new HttpParseException(431, "more than " + MAX_HEADERS + " trailer lines");
+                    }
                 }
                 return body.toByteArray();
             }
@@ -223,6 +233,16 @@ public class HttpParser {
                 throw new HttpParseException(400, "missing CRLF after chunk");
             }
         }
+    }
+
+    // "HTTP/x.y" with one digit on each side (RFC 9112 §2.3). The name is case-sensitive.
+    private static boolean isHttpVersion(String s) {
+        return s.length() == 8 && s.startsWith("HTTP/") && s.charAt(6) == '.'
+                && onlyDigits(s.substring(5, 6), false) && onlyDigits(s.substring(7), false);
+    }
+
+    private static boolean isSupportedVersion(String s) {
+        return s.equals("HTTP/1.1") || s.equals("HTTP/1.0");
     }
 
     // ASCII digits only (plus a-f/A-F when hex). Long.parseLong alone would also accept "+5" and "-0",

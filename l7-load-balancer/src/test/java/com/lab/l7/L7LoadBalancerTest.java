@@ -115,7 +115,7 @@ class L7LoadBalancerTest {
         List<String> servedBy = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
             send(client, GET);
-            HttpResponse r = HttpParser.parserResponse(in, "GET");
+            HttpResponse r = HttpParser.parseResponse(in, "GET");
             assertThat(r.header("Connection")).isNull();      // backend's "close" is not passed on
             servedBy.add(body(r));
         }
@@ -130,7 +130,7 @@ class L7LoadBalancerTest {
 
         send(client, "GET /hello HTTP/1.1\r\nHost: lb\r\nConnection: keep-alive, X-Secret\r\nX-Secret: 1\r\n"
                 + "Keep-Alive: timeout=5\r\nTE: trailers\r\nUpgrade: websocket\r\nX-Forwarded-For: 10.0.0.1\r\n\r\n");
-        HttpParser.parserResponse(new BufferedInputStream(client.getInputStream()), "GET");
+        HttpParser.parseResponse(new BufferedInputStream(client.getInputStream()), "GET");
 
         HttpHeaders got = a.received.getFirst().headers();
         assertThat(got.contains("X-Secret")).isFalse();
@@ -150,7 +150,7 @@ class L7LoadBalancerTest {
 
         for (int i = 0; i < 3; i++) {
             send(client, GET);
-            HttpResponse r = HttpParser.parserResponse(in, "GET");
+            HttpResponse r = HttpParser.parseResponse(in, "GET");
             assertThat(r.status()).isEqualTo(200);
             assertThat(body(r)).isEqualTo("A");
         }
@@ -161,7 +161,7 @@ class L7LoadBalancerTest {
         Socket client = balancer(List.of(new Backend("localhost", deadPort()), new Backend("localhost", deadPort())), 2_000);
 
         send(client, GET);
-        HttpResponse r = HttpParser.parserResponse(new BufferedInputStream(client.getInputStream()), "GET");
+        HttpResponse r = HttpParser.parseResponse(new BufferedInputStream(client.getInputStream()), "GET");
 
         assertThat(r.status()).isEqualTo(502);
     }
@@ -173,7 +173,7 @@ class L7LoadBalancerTest {
         Socket client = balancer(List.of(a.backend()), 200);
 
         send(client, GET);
-        HttpResponse r = HttpParser.parserResponse(new BufferedInputStream(client.getInputStream()), "GET");
+        HttpResponse r = HttpParser.parseResponse(new BufferedInputStream(client.getInputStream()), "GET");
 
         assertThat(r.status()).isEqualTo(504);
     }
@@ -185,7 +185,7 @@ class L7LoadBalancerTest {
         InputStream in = new BufferedInputStream(client.getInputStream());
 
         send(client, "GET /hello HTTP/1.1\r\n\r\n");          // no Host
-        HttpResponse r = HttpParser.parserResponse(in, "GET");
+        HttpResponse r = HttpParser.parseResponse(in, "GET");
 
         assertThat(r.status()).isEqualTo(400);
         assertThat(in.read()).isEqualTo(-1);                  // closed: we can't know where the request ended
@@ -199,9 +199,22 @@ class L7LoadBalancerTest {
         InputStream in = new BufferedInputStream(client.getInputStream());
 
         send(client, "GET /hello HTTP/1.1\r\nHost: lb\r\nConnection: close\r\n\r\n");
-        HttpResponse r = HttpParser.parserResponse(in, "GET");
+        HttpResponse r = HttpParser.parseResponse(in, "GET");
 
         assertThat(r.header("Connection")).isEqualTo("close");
         assertThat(in.read()).isEqualTo(-1);
+    }
+
+    @Test
+    void unsupportedHttpVersionGets505WithItsReasonPhrase() throws IOException {
+        var a = backend("A");
+        Socket client = balancer(List.of(a.backend()), 2_000);
+
+        send(client, "GET /hello HTTP/2.0\r\nHost: lb\r\n\r\n");
+        HttpResponse r = HttpParser.parseResponse(new BufferedInputStream(client.getInputStream()), "GET");
+
+        assertThat(r.status()).isEqualTo(505);
+        assertThat(r.reason()).isEqualTo("HTTP Version Not Supported");
+        assertThat(a.received).isEmpty();
     }
 }
