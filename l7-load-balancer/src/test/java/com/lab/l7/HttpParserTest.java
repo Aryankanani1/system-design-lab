@@ -3,6 +3,7 @@ package com.lab.l7;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -41,6 +42,21 @@ class HttpParserTest {
         HttpParser.parseRequest(stream(wire)).writeTo(out);
 
         assertThat(out.toString(StandardCharsets.ISO_8859_1)).isEqualTo(wire);
+    }
+
+    // The L7 loop relies on this: the parser never reads past the end of a request, so back-to-back
+    // (keep-alive / pipelined) requests all come out of ONE buffered stream.
+    @Test
+    void backToBackRequestsAreReadFromOneBufferedStream() throws IOException {
+        InputStream in = new BufferedInputStream(stream(
+                "POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabc"
+                        + "GET /b HTTP/1.1\r\nHost: x\r\n\r\n"
+                        + "POST /c HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n"));
+
+        assertThat(HttpParser.parseRequest(in).target()).isEqualTo("/a");
+        assertThat(HttpParser.parseRequest(in).target()).isEqualTo("/b");
+        assertThat(HttpParser.parseRequest(in).target()).isEqualTo("/c");
+        assertThat(HttpParser.parseRequest(in)).isNull();               // clean end of the connection
     }
 
     // --- Expect: 100-continue (review item 4) ---
