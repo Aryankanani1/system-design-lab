@@ -1,14 +1,18 @@
 package com.lab.l7;
 
-import java.io.*;
+import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 public class HttpParser {
 
     static final int MAX_LINE_BYTES = 8 * 1024;
-    static  final int MAX_HEADERS = 100;
-    static  final int MAX_BODY_BYTES = 10 * 1024 * 1024;
+    static final int MAX_HEADERS = 100;
+    static final int MAX_BODY_BYTES = 10 * 1024 * 1024;
 
     private HttpParser() {
     }
@@ -20,10 +24,7 @@ public class HttpParser {
     // toClient is only used to answer "Expect: 100-continue" before reading the body.
     public static HttpRequest parseRequest(InputStream in, OutputStream toClient) throws IOException {
         String line = readLine(in, true);
-
-        // clients may send stray empty lines
-        // between keep-alive requests;
-        // skip them
+        // Clients may send stray empty lines between keep-alive requests; skip them.
         while (line != null && line.isEmpty()) {
             line = readLine(in, true);
         }
@@ -76,10 +77,8 @@ public class HttpParser {
     }
 
     private static HttpResponse readResponse(InputStream in, String requestMethod) throws IOException {
-        String line  = readLine(in, false);
-
-        // "HTTP/1.1 200 OK"
-
+        String line = readLine(in, false);
+        // "HTTP/1.1 200 OK"; the reason phrase is optional (Tomcat sends "HTTP/1.1 200 ")
         String[] parts = line.split(" ", 3);
         if (parts.length < 2 || !isSupportedVersion(parts[0])) {
             throw new HttpParseException(502, "malformed status line: " + line);
@@ -93,9 +92,9 @@ public class HttpParser {
             throw new HttpParseException(502, "status code out of range: " + status);
         }
         String reason;
-        if(parts.length == 3){
-             reason = parts[2];
-        }else{
+        if (parts.length == 3) {
+            reason = parts[2];
+        } else {
             reason = "";
         }
         HttpHeaders headers = readHeaders(in);
@@ -104,19 +103,18 @@ public class HttpParser {
         return new HttpResponse(parts[0], status, reason, headers, body);
     }
 
-    // headers
-    private static HttpHeaders readHeaders(InputStream in) throws IOException{
+    // Header lines up to the empty line that ends them.
+    private static HttpHeaders readHeaders(InputStream in) throws IOException {
         HttpHeaders headers = new HttpHeaders();
-        while(true){
-            String line  = readLine(in ,false);
-            if(line.isEmpty()){
+        while (true) {
+            String line = readLine(in, false);
+            if (line.isEmpty()) {
                 return headers;
             }
-
-            if(headers.size() >= MAX_HEADERS){
-                throw new HttpParseException(431, "more than  " + MAX_HEADERS + " headers");
+            if (headers.size() >= MAX_HEADERS) {
+                throw new HttpParseException(431, "more than " + MAX_HEADERS + " headers");
             }
-            if(line.charAt(0) == ' ' || line.charAt(0) == '\t' ){
+            if (line.charAt(0) == ' ' || line.charAt(0) == '\t') {
                 throw new HttpParseException(400, "folded header lines are not allowed");
             }
             int colon = line.indexOf(':');                       // split on the FIRST colon only:
@@ -133,13 +131,13 @@ public class HttpParser {
         }
     }
 
-    // body
+    // The body, framed by Transfer-Encoding: chunked, by Content-Length, or (responses only) by the close.
     private static byte[] readBody(InputStream in, HttpHeaders headers, boolean isResponse) throws IOException {
         String transferEncoding = headers.get("Transfer-Encoding");
         List<String> lengths = headers.getAll("Content-Length");
 
-        if(transferEncoding != null){
-            if(!lengths.isEmpty()){
+        if (transferEncoding != null) {
+            if (!lengths.isEmpty()) {
                 throw new HttpParseException(400, "both Transfer-Encoding and Content-Length");
             }
             // Only plain "chunked". "chunked, gzip" would leave gzip bytes the backend can't know about,
@@ -194,7 +192,6 @@ public class HttpParser {
         }
         return length;
     }
-
 
     private static byte[] readChunked(InputStream in) throws IOException {
         ByteArrayOutputStream body = new ByteArrayOutputStream();
@@ -262,30 +259,29 @@ public class HttpParser {
         return true;
     }
 
-
-
-    // read one line
+    // One line up to "\n", without the line ending. A bare "\n" is accepted as well as "\r\n" (RFC 9112 §2.2).
+    // null only when eofOk and the stream ended before the line started.
     static String readLine(InputStream in, boolean eofOk) throws IOException {
         ByteArrayOutputStream line = new ByteArrayOutputStream(64);
-        while(true) {
+        while (true) {
             int b = in.read();
-            if(b == -1){
-                    if(eofOk && line.size() == 0){
-                        return null;
-                    }
-                    throw new EOFException("Connection closed in the middle of the line");
+            if (b == -1) {
+                if (eofOk && line.size() == 0) {
+                    return null;
+                }
+                throw new EOFException("Connection closed in the middle of the line");
             }
-            if(b == '\n'){
+            if (b == '\n') {
                 break;
             }
-            if(line.size() >= MAX_LINE_BYTES){
-                throw new HttpParseException(431,"line longer than " + HttpParser.MAX_LINE_BYTES + " bytes ");
+            if (line.size() >= MAX_LINE_BYTES) {
+                throw new HttpParseException(431, "line longer than " + MAX_LINE_BYTES + " bytes");
             }
             line.write(b);
         }
         byte[] bytes = line.toByteArray();
         int len = bytes.length;
-        if(len > 0 && bytes[len -1] == '\r'){
+        if (len > 0 && bytes[len - 1] == '\r') {
             len--;
         }
         return new String(bytes, 0, len, StandardCharsets.ISO_8859_1);

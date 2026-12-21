@@ -1,41 +1,38 @@
 package com.lab.l7;
 
-
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
 public final class HttpHeaders implements Iterable<HttpHeaders.Header> {
 
-
-    public record Header(String name,
-                         String value){}
+    public record Header(String name, String value) {}
 
     private final List<Header> headers = new ArrayList<>();
+
     public void add(String name, String value) {
         headers.add(new Header(name, value));
     }
-
 
     public void set(String name, String value) {
         remove(name);
         add(name, value);
     }
 
-    public void remove(String name){
+    public void remove(String name) {
         headers.removeIf(h -> h.name.equalsIgnoreCase(name));
     }
 
-    public String get(String name){
-        for(Header h : headers){
-            if(h.name().equalsIgnoreCase(name)){
+    public String get(String name) {
+        for (Header h : headers) {
+            if (h.name().equalsIgnoreCase(name)) {
                 return h.value();
             }
         }
         return null;
     }
 
-    public List<String> getAll(String name){
+    public List<String> getAll(String name) {
         List<String> values = new ArrayList<>();
         for (Header h : headers) {
             if (h.name().equalsIgnoreCase(name)) {
@@ -45,7 +42,7 @@ public final class HttpHeaders implements Iterable<HttpHeaders.Header> {
         return values;
     }
 
-    public boolean contains(String name){
+    public boolean contains(String name) {
         return get(name) != null;
     }
 
@@ -60,11 +57,11 @@ public final class HttpHeaders implements Iterable<HttpHeaders.Header> {
         return false;
     }
 
-    public int size(){
+    public int size() {
         return headers.size();
     }
 
-    public HttpHeaders copy(){
+    public HttpHeaders copy() {
         HttpHeaders c = new HttpHeaders();
         c.headers.addAll(headers);
         return c;
@@ -75,7 +72,6 @@ public final class HttpHeaders implements Iterable<HttpHeaders.Header> {
         return headers.iterator();
     }
 
-
     // Writes "Name: value\r\n" for every header, in the order they were added.
     public void appendTo(StringBuilder sb) {
         for (Header h : headers) {
@@ -83,4 +79,3 @@ public final class HttpHeaders implements Iterable<HttpHeaders.Header> {
         }
     }
 }
-

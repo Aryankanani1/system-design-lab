@@ -4,7 +4,7 @@ import java.io.IOException;
 
 public class HttpParseException extends IOException {
 
-    private  static final long serialVersionUID = 1L;
+    private static final long serialVersionUID = 1L;
 
     private final int status;
 
@@ -17,4 +17,3 @@ public class HttpParseException extends IOException {
         return status;
     }
 }
-
