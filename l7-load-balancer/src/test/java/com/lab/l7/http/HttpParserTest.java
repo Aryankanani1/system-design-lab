@@ -1,4 +1,4 @@
-package com.lab.l7;
+package com.lab.l7.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

@@ -1,4 +1,4 @@
-package com.lab.l7;
+package com.lab.l7.upstream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -7,6 +7,10 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import com.lab.l7.FakeBackend;
+import com.lab.l7.http.HttpHeaders;
+import com.lab.l7.http.HttpRequest;
+import com.lab.l7.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 
 class BackendClientTest {
@@ -20,7 +24,7 @@ class BackendClientTest {
 
     @Test
     void returnsTheBackendsResponse() throws IOException {
-        try (var fake = new L7LoadBalancerTest.FakeBackend("A")) {
+        try (var fake = new FakeBackend("A")) {
             HttpResponse r = new BackendClient(2_000).send(fake.backend(), get());
 
             assertThat(r.status()).isEqualTo(200);

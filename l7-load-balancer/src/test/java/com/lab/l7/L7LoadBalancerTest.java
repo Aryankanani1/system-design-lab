@@ -6,54 +6,21 @@ import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.StringReader;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import com.lab.l7.http.HttpHeaders;
+import com.lab.l7.http.HttpParser;
+import com.lab.l7.http.HttpResponse;
+import com.lab.l7.routing.Router;
+import com.lab.l7.upstream.Backend;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class L7LoadBalancerTest {
-
-    // A tiny HTTP server: answers every request with its own name and remembers what it received.
-    static final class FakeBackend implements AutoCloseable {
-        final ServerSocket server = new ServerSocket(0);
-        final String name;
-        final List<HttpRequest> received = new CopyOnWriteArrayList<>();
-        volatile int delayMs;
-
-        FakeBackend(String name) throws IOException {
-            this.name = name;
-            Thread.ofVirtual().start(this::serve);
-        }
-
-        void serve() {
-            while (!server.isClosed()) {
-                try (Socket s = server.accept()) {
-                    HttpRequest req = HttpParser.parseRequest(new BufferedInputStream(s.getInputStream()));
-                    if (req == null) {
-                        continue;
-                    }
-                    received.add(req);
-                    Thread.sleep(delayMs);
-                    HttpResponse.plain(200, "OK", name).writeTo(s.getOutputStream());   // says Connection: close
-                } catch (Exception e) {
-                    // closed by the test, or the balancer gave up on us
-                }
-            }
-        }
-
-        Backend backend() {
-            return new Backend("localhost", server.getLocalPort());
-        }
-
-        @Override
-        public void close() throws IOException {
-            server.close();
-        }
-    }
 
     final List<AutoCloseable> toClose = new ArrayList<>();
 
@@ -224,7 +191,7 @@ class L7LoadBalancerTest {
     // --- path routing (routes.yml) ---
 
     static Router routes(String yaml) {
-        return Router.fromYaml(new java.io.StringReader(yaml));
+        return Router.fromYaml(new StringReader(yaml));
     }
 
     @Test

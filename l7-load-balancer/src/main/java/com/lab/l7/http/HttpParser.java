@@ -1,4 +1,4 @@
-package com.lab.l7;
+package com.lab.l7.http;
 
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;

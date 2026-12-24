@@ -1,10 +1,10 @@
-package com.lab.l7;
+package com.lab.l7.upstream;
 
 // One upstream server.
-record Backend(String host, int port) {
+public record Backend(String host, int port) {
 
     // "localhost:9001" -> Backend("localhost", 9001)
-    static Backend parse(String hostPort) {
+    public static Backend parse(String hostPort) {
         int colon = hostPort.lastIndexOf(':');
         if (colon <= 0 || colon == hostPort.length() - 1) {
             throw new IllegalArgumentException("expected host:port, got \"" + hostPort + "\"");
