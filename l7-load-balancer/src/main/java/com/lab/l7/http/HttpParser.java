@@ -165,6 +165,9 @@ public class HttpParser {
                 throw new HttpParseException(502, "response body over " + MAX_BODY_BYTES + " bytes");
             }
             headers.set("Content-Length", String.valueOf(body.length));
+            // The body ended because the backend closed the connection, so that connection is used up.
+            // Saying so here keeps a connection pool from reusing it (closeAfter() reads this).
+            headers.set("Connection", "close");
             return body;
         }
         return new byte[0];

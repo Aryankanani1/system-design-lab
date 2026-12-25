@@ -9,23 +9,32 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Executors;
 import com.lab.l7.routing.Router;
 import com.lab.l7.upstream.Backend;
 import com.lab.l7.upstream.BackendClient;
+import com.lab.l7.upstream.PassiveHealth;
 
 // Entry point: accept client connections and hand each one to the ClientHandler on its own virtual thread.
 //   ClientHandler  the request loop for one client connection, and the retry across backends
 //   Router         which pool a path goes to (routes.yml)
 //   BackendClient  one request to one backend
 //   Strategy       which backend in a pool is next (RoundRobin)
+//   PassiveHealth  which backends are skipped for now, judged from real traffic
 public class L7LoadBalancer {
+
+    // Passive health: eject a backend after this many failures in a row, for this long.
+    // (nginx defaults to max_fails=1 fail_timeout=10s; Envoy to 5 failures and 30 s.)
+    static final int MAX_FAILS = 3;
+    static final Duration EJECT_FOR = Duration.ofSeconds(10);
 
     private final ClientHandler handler;
 
     L7LoadBalancer(Router router, int backendTimeoutMs) {
-        this.handler = new ClientHandler(router, new BackendClient(backendTimeoutMs));
+        this.handler = new ClientHandler(router, new BackendClient(backendTimeoutMs),
+                new PassiveHealth(MAX_FAILS, EJECT_FOR));
     }
 
     // One catch-all route to these backends, for when routing doesn't matter.

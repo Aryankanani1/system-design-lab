@@ -17,6 +17,7 @@ import com.lab.l7.http.HttpResponse;
 import com.lab.l7.routing.Router;
 import com.lab.l7.upstream.Backend;
 import com.lab.l7.upstream.BackendClient;
+import com.lab.l7.upstream.PassiveHealth;
 import com.lab.l7.upstream.Pool;
 
 // The request loop for ONE client connection: parse a request, forward it, relay the reply,
@@ -31,10 +32,12 @@ public class ClientHandler {
 
     private final Router router;
     private final BackendClient backendClient;
+    private final PassiveHealth health;
 
-    ClientHandler(Router router, BackendClient backendClient) {
+    ClientHandler(Router router, BackendClient backendClient, PassiveHealth health) {
         this.router = router;
         this.backendClient = backendClient;
+        this.health = health;
     }
 
     void handle(Socket client) {
@@ -62,8 +65,8 @@ public class ClientHandler {
                 }
                 boolean keepAlive = req.keepAlive();                  // read it before Connection is stripped
 
+                // No Connection header left, so an HTTP/1.1 backend keeps our connection open for the pool.
                 stripHopByHop(req.headers());
-                req.headers().set("Connection", "close");            // one backend connection per request, for now
                 String forwardedFor = req.header("X-Forwarded-For");
                 req.headers().set("X-Forwarded-For", forwardedFor == null ? clientIp : forwardedFor + ", " + clientIp);
 
@@ -90,25 +93,33 @@ public class ClientHandler {
         }
     }
 
-    // Routes the request to a pool, then tries that pool's backends in strategy order until one can be
-    // reached. Only Unreachable moves on to the next backend; once the request was sent, a failure is
-    // final (502, or 504 for a timeout): it may have run.
+    // Routes the request to a pool, then tries that pool's backends in order, starting at the strategy's
+    // pick, until one can be reached. Only Unreachable moves on to the next backend; once the request was
+    // sent, a failure is final (502, or 504 for a timeout): it may have run.
     HttpResponse forward(HttpRequest req) {
         Pool pool = router.route(req.path());                    // path() drops the query string
         if (pool == null) {
             return error(404, "no route for " + req.path());
         }
-        for (int attempt = 0; attempt < pool.backends().size(); attempt++) {
-            Backend b = pool.next();
+        // Round robin over the healthy backends only (all of them if every one is ejected). Every outcome
+        // is reported to `health`: any reply counts as a success, even a 500; transport failures count
+        // against the backend.
+        for (Backend b : pool.candidates(health.filter(pool.backends()))) {
             try {
-                return backendClient.send(b, req);
+                HttpResponse res = backendClient.send(b, req);
+                health.recordSuccess(b);
+                return res;
             } catch (BackendClient.Unreachable e) {
+                health.recordFailure(b);
                 System.err.println(e.getMessage() + ", trying the next backend");
             } catch (SocketTimeoutException e) {
+                health.recordFailure(b);
                 return error(504, b + " did not answer within " + backendClient.timeoutMs() + " ms");
             } catch (HttpParseException e) {
+                health.recordFailure(b);
                 return error(e.status(), e.getMessage());             // 502 from parseResponse
             } catch (IOException e) {
+                health.recordFailure(b);
                 return error(502, b + " failed mid-request: " + e.getMessage());
             }
         }

@@ -32,7 +32,11 @@ class L7LoadBalancerTest {
     }
 
     FakeBackend backend(String name) throws IOException {
-        var b = new FakeBackend(name);
+        return backend(name, FakeBackend.Mode.CLOSE);
+    }
+
+    FakeBackend backend(String name, FakeBackend.Mode mode) throws IOException {
+        var b = new FakeBackend(name, mode);
         toClose.add(b);
         return b;
     }
@@ -107,7 +111,7 @@ class L7LoadBalancerTest {
         assertThat(got.contains("Keep-Alive")).isFalse();
         assertThat(got.contains("TE")).isFalse();
         assertThat(got.contains("Upgrade")).isFalse();
-        assertThat(got.get("Connection")).isEqualTo("close");
+        assertThat(got.contains("Connection")).isFalse();                  // HTTP/1.1 keep-alive, for the pool
         assertThat(got.get("X-Forwarded-For")).isEqualTo("10.0.0.1, 127.0.0.1");
         assertThat(got.get("Host")).isEqualTo("lb");
     }
@@ -235,5 +239,33 @@ class L7LoadBalancerTest {
         assertThat(users.received).isEmpty();
         send(client, "GET /users/1 HTTP/1.1\r\nHost: lb\r\n\r\n");   // the connection is still usable
         assertThat(HttpParser.parseResponse(in, "GET").status()).isEqualTo(200);
+    }
+
+    // --- connection pooling ---
+
+    @Test
+    void backendConnectionsAreReusedAcrossRequestsAndAcrossClients() throws IOException {
+        var a = backend("A", FakeBackend.Mode.KEEP_ALIVE);
+        var lb = new L7LoadBalancer(List.of(a.backend()), 2_000);
+        Socket first = balancer(lb);
+
+        for (Socket client : List.of(first, connectTo(first))) {   // two client connections, one after the other
+            InputStream in = new BufferedInputStream(client.getInputStream());
+            for (int i = 0; i < 3; i++) {
+                send(client, GET);
+                assertThat(body(HttpParser.parseResponse(in, "GET"))).isEqualTo("A");
+            }
+        }
+
+        assertThat(a.received).hasSize(6);
+        assertThat(a.connections.get()).isEqualTo(1);                 // six requests, one backend connection
+    }
+
+    // A second client connection to the balancer that `existing` is connected to.
+    Socket connectTo(Socket existing) throws IOException {
+        var client = new Socket("127.0.0.1", existing.getPort());
+        client.setSoTimeout(5_000);
+        toClose.add(client);
+        return client;
     }
 }

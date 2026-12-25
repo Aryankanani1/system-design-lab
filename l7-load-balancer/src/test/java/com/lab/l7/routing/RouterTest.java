@@ -61,11 +61,15 @@ class RouterTest {
     void eachPoolRoundRobinsOnItsOwn() {
         Pool api = router.route("/api");
 
-        router.route("/").next();                                 // traffic to another pool...
-        router.route("/").next();
+        router.route("/").candidates();                           // traffic to another pool...
+        router.route("/").candidates();
 
-        assertThat(List.of(api.next(), api.next(), api.next()))  // ...doesn't shift this pool's turn
+        assertThat(List.of(first(api), first(api), first(api)))  // ...doesn't shift this pool's turn
                 .extracting(Backend::host).containsExactly("api-1", "api-2", "api-1");
+    }
+
+    static Backend first(Pool pool) {
+        return pool.candidates().getFirst();
     }
 
     @Test
