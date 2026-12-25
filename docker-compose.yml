@@ -2,6 +2,9 @@
 #   docker compose up --build -d
 #   curl localhost:9001/hello ; curl localhost:9002/hello ; curl localhost:9003/hello
 #
+# Each request sleeps 100-300 ms to act like real work. For benchmarks of the balancers themselves:
+#   MIN_DELAY_MS=0 MAX_DELAY_MS=0 docker compose up -d
+#
 # Later steps add the load balancers, Postgres, Redis and the queue to this file.
 
 x-backend: &backend
@@ -14,11 +17,16 @@ x-backend: &backend
   restart: unless-stopped
   mem_limit: 512m
 
+x-delay: &delay
+  MIN_DELAY_MS: ${MIN_DELAY_MS:-100}
+  MAX_DELAY_MS: ${MAX_DELAY_MS:-300}
+
 services:
   backend-1:
     <<: *backend
     container_name: backend-1
     environment:
+      <<: *delay
       INSTANCE_ID: backend-1
     ports:
       - "9001:8080"
@@ -27,6 +35,7 @@ services:
     <<: *backend
     container_name: backend-2
     environment:
+      <<: *delay
       INSTANCE_ID: backend-2
     ports:
       - "9002:8080"
@@ -35,6 +44,7 @@ services:
     <<: *backend
     container_name: backend-3
     environment:
+      <<: *delay
       INSTANCE_ID: backend-3
     ports:
       - "9003:8080"
