@@ -75,4 +75,23 @@ class ClientHandlerTest {
             assertThat(health.isAvailable(live.backend())).isTrue();
         }
     }
+
+    @Test
+    void aBackendThatAnswers500IsEjectedButItsRepliesStillReachTheClient() throws IOException {
+        try (var broken = new FakeBackend("BROKEN"); var good = new FakeBackend("GOOD")) {
+            broken.status = 500;                              // up, but failing every request
+            var health = new PassiveHealth(3, Duration.ofMinutes(1));
+            var handler = new ClientHandler(Router.single(List.of(broken.backend(), good.backend())),
+                    new BackendClient(2_000), health);
+
+            List<Integer> statuses = new java.util.ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                statuses.add(handler.forward(get()).status());
+            }
+
+            assertThat(statuses.subList(0, 6)).containsExactly(500, 200, 500, 200, 500, 200);   // relayed, not retried
+            assertThat(statuses.subList(6, 10)).containsOnly(200);                              // ejected after 3
+            assertThat(health.isAvailable(broken.backend())).isFalse();
+        }
+    }
 }

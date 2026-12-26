@@ -26,6 +26,7 @@ public final class FakeBackend implements AutoCloseable {
     public final List<HttpRequest> received = new CopyOnWriteArrayList<>();
     public final AtomicInteger connections = new AtomicInteger();   // TCP connections accepted
     public volatile int delayMs;
+    public volatile int status = 200;                               // what every reply says
 
     private final ServerSocket server = new ServerSocket(0);
     private final String name;
@@ -61,7 +62,7 @@ public final class FakeBackend implements AutoCloseable {
             while ((req = HttpParser.parseRequest(in)) != null) {
                 received.add(req);
                 Thread.sleep(delayMs);
-                HttpResponse res = HttpResponse.plain(200, "OK", name);     // says Connection: close
+                HttpResponse res = HttpResponse.plain(status, status == 200 ? "OK" : "Error", name);   // says Connection: close
                 if (mode != Mode.CLOSE) {
                     res.headers().remove("Connection");
                 }

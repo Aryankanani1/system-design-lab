@@ -102,12 +102,16 @@ public class ClientHandler {
             return error(404, "no route for " + req.path());
         }
         // Round robin over the healthy backends only (all of them if every one is ejected). Every outcome
-        // is reported to `health`: any reply counts as a success, even a 500; transport failures count
-        // against the backend.
+        // is reported to `health`: a 5xx reply and every transport failure count against the backend, so
+        // one that is up but broken (say, it lost its database) is ejected too, like Envoy's consecutive_5xx.
         for (Backend b : pool.candidates(health.filter(pool.backends()))) {
             try {
                 HttpResponse res = backendClient.send(b, req);
-                health.recordSuccess(b);
+                if (res.status() >= 500) {
+                    health.recordFailure(b);                  // still relayed: the request did run
+                } else {
+                    health.recordSuccess(b);
+                }
                 return res;
             } catch (BackendClient.Unreachable e) {
                 health.recordFailure(b);
