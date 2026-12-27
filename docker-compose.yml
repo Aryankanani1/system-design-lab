@@ -1,11 +1,11 @@
-# Step 0: three copies of the same service, each on its own host port.
+# Three copies of the same service, each on its own host port, in front of one Postgres (Step 3).
 #   docker compose up --build -d
-#   curl localhost:9001/hello ; curl localhost:9002/hello ; curl localhost:9003/hello
+#   curl localhost:9001/hello ; curl localhost:9002/users/42 ; curl 'localhost:9003/users?email=user7@example.com'
 #
-# Each request sleeps 100-300 ms to act like real work. For benchmarks of the balancers themselves:
-#   MIN_DELAY_MS=0 MAX_DELAY_MS=0 docker compose up -d
+# The first start of an empty volume creates and fills the tables (db/init, about a minute for 1M orders).
+# psql:  docker compose exec postgres psql -U lab -d lab
 #
-# Later steps add the load balancers, Postgres, Redis and the queue to this file.
+# Later steps add the load balancers, Redis and the queue to this file.
 
 x-backend: &backend
   build:
@@ -16,17 +16,43 @@ x-backend: &backend
   # the layers are cached, so it is still built only once.
   restart: unless-stopped
   mem_limit: 512m
+  depends_on:
+    postgres:
+      condition: service_healthy
 
-x-delay: &delay
-  MIN_DELAY_MS: ${MIN_DELAY_MS:-100}
-  MAX_DELAY_MS: ${MAX_DELAY_MS:-300}
+x-db: &db
+  DB_HOST: postgres
+  DB_PORT: 5432
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-10}       # HikariCP connections per backend; try DB_POOL_SIZE=40 docker compose up -d
 
 services:
+  postgres:
+    image: postgres:18
+    container_name: postgres
+    environment:
+      POSTGRES_DB: lab
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+    ports:
+      - "5433:5432"                                 # 5432 is already taken on the host
+    volumes:
+      - pgdata:/var/lib/postgresql                  # postgres:18 keeps its data under here
+      - ./db/init:/docker-entrypoint-initdb.d:ro    # schema + seed, run once on an empty volume
+    healthcheck:
+      # Over TCP on purpose: while db/init runs, Postgres only listens on its Unix socket,
+      # so this stays unhealthy until the data is loaded and the real server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lab -d lab"]
+      interval: 2s
+      timeout: 3s
+      retries: 120
+    restart: unless-stopped
+    mem_limit: 1g
+
   backend-1:
     <<: *backend
     container_name: backend-1
     environment:
-      <<: *delay
+      <<: *db
       INSTANCE_ID: backend-1
     ports:
       - "9001:8080"
@@ -35,7 +61,7 @@ services:
     <<: *backend
     container_name: backend-2
     environment:
-      <<: *delay
+      <<: *db
       INSTANCE_ID: backend-2
     ports:
       - "9002:8080"
@@ -44,7 +70,10 @@ services:
     <<: *backend
     container_name: backend-3
     environment:
-      <<: *delay
+      <<: *db
       INSTANCE_ID: backend-3
     ports:
       - "9003:8080"
+
+volumes:
+  pgdata:
