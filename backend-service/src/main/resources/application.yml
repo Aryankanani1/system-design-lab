@@ -12,9 +12,16 @@ spring:
       enabled: true
   lifecycle:
     timeout-per-shutdown-phase: 10s
+  datasource:
+    # Compose sets DB_HOST=postgres and DB_PORT=5432; the defaults reach the container from the host.
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/lab
+    username: ${DB_USER:lab}
+    password: ${DB_PASSWORD:lab}
+    hikari:
+      # HikariCP's default. Every query needs one of these connections, however many (virtual)
+      # threads are waiting: this is the limit Step 3 overloads on purpose.
+      maximum-pool-size: ${DB_POOL_SIZE:10}
 
 lab:
   # Override per container with the INSTANCE_ID environment variable.
   instance-id: ${INSTANCE_ID:local}
-  min-delay-ms: ${MIN_DELAY_MS:100}
-  max-delay-ms: ${MAX_DELAY_MS:300}
