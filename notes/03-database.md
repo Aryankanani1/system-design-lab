@@ -77,6 +77,53 @@ All three backends through L7 (30 connections in total) reached 6.0 req/s on the
 
 ## How to read a plan (in my own words)
 
+`EXPLAIN` shows the plan Postgres picked; `EXPLAIN (ANALYZE, BUFFERS)` also runs the query and shows what
+really happened (careful with writes: ANALYZE executes them). A plan is a tree, and the most indented line runs
+first: each node feeds its rows to the node above it.
+
+What I look at on each node:
+
+- **The node type.** `Seq Scan` reads every row of the table. `Index Scan` uses an index to jump to the rows it
+  needs, `Bitmap Index Scan` + `Bitmap Heap Scan` does the same for a handful of rows spread over the table,
+  and `Index Only Scan` answers from the index without touching the table.
+- **`actual time=A..B`**: milliseconds until the first row and until the last row of that node.
+- **`rows=`**: how many rows the node actually produced. With **`loops=N`** the node ran N times, so multiply.
+- **`Rows Removed by Filter`**: rows read and thrown away. This is wasted work.
+- **`Buffers: shared hit=... read=...`**: 8 kB pages found in memory (hit) or read from disk (read).
+- **`Execution Time`** at the bottom: the whole query.
+
+How I decide what to do:
+
+1. A `Seq Scan` that removes almost every row and returns a few is a missing index. `/users?email=` read
+   100,000 rows to return 1 (14.8 ms); with an index on `email` it became an Index Scan (0.3 ms).
+   `/users/{id}/orders` read 1,000,000 orders to return 9 (79.5 ms) because a foreign key is not an index;
+   with an index on `user_id` it became a Bitmap Index Scan (1.5 ms).
+2. A `Seq Scan` that keeps almost every row can't be fixed with an index. `/stats/top-users` has to add up all
+   1,000,000 orders, so the plan stayed the same with or without indexes (about 400-600 ms). The fix is to do the
+   work less often: a cache (Step 4) or a precomputed summary table.
+3. `Disk Usage` on a Sort or HashAggregate means it ran out of `work_mem` and spilled to disk. The top-users
+   aggregate spilled 240 kB.
+4. A node with `loops=50` is the same small lookup 50 times. In the JOIN for the N+1 test that was fine (each
+   loop was an index lookup inside Postgres); the slow part of N+1 is doing those 50 lookups as 50 separate
+   round trips from the application.
+
 ## Why a bigger connection pool isn't always faster (in my own words)
 
+A bigger pool doesn't mean more throughput. The database has a limited number of CPU cores, and connections
+don't add cores. A good starting point is connections = (cores × 2) + effective spindle count: 8 × 2 + 0 = 16
+for my Postgres, since the data fits in memory, and my measurements peaked at 10. Past that limit the queries
+compete for the same cores, memory and caches. Each query gets slower (about 1 s at pool 10, 4.8 s at pool 40)
+while throughput stays flat (9.3 vs 8.4 req/s).
+
 ## What surprised me
+
+More connections didn't mean faster output. I expected a bigger pool to finish more queries, but the extra
+connections only ended up waiting. Where they waited depended on the pool size:
+
+- Pool of 2: requests waited in HikariCP's queue while 6 of Postgres's 8 cores sat idle (205% CPU, 5.6 req/s).
+- Pool of 10: all 8 cores busy (837% CPU), the peak at 9.3 req/s.
+- Pool of 40: nothing idle, but 40 queries took turns on 8 cores, so each took 4.8 s instead of about 1 s (8.4 req/s).
+
+Throughput is capped by the database's CPU. The best pool size keeps those cores busy and stops there. Above that,
+extra connections don't do more work; they make every query slower and move the waiting from the pool, where it
+is cheap, into Postgres, where it costs memory and CPU.
