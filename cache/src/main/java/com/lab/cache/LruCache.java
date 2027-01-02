@@ -85,6 +85,13 @@ public class LruCache<K, V> {
         return map.size();
     }
 
+    // Empties the cache: the map, and the list back to just HEAD ⇄ TAIL.
+    public synchronized void clear() {
+        map.clear();
+        head.next = tail;
+        tail.prev = head;
+    }
+
     public int capacity() {
         return capacity;
     }

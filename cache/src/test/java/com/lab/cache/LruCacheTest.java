@@ -89,6 +89,21 @@ class LruCacheTest {
     }
 
     @Test
+    void clearEmptiesTheCacheAndItStillWorksAfterwards() {
+        var cache = new LruCache<String, Integer>(2);
+        cache.put("a", 1);
+        cache.put("b", 2);
+
+        cache.clear();
+
+        assertThat(cache.size()).isZero();
+        assertThat(cache.get("a")).isNull();
+        assertThat(cache.keysMostRecentFirst()).isEmpty();
+        cache.put("c", 3);
+        assertThat(cache.keysMostRecentFirst()).containsExactly("c");
+    }
+
+    @Test
     void rejectsACapacityBelowOne() {
         assertThatThrownBy(() -> new LruCache<String, Integer>(0)).isInstanceOf(IllegalArgumentException.class);
     }
