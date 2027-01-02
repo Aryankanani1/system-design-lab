@@ -21,6 +21,13 @@
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
 
+        <!-- The hand-written LRU cache (Step 4), used in-process in front of /users/{id} -->
+        <dependency>
+            <groupId>com.lab</groupId>
+            <artifactId>cache</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
         <!-- JdbcClient (plain SQL you write yourself) and the HikariCP connection pool -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

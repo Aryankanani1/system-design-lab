@@ -25,17 +25,23 @@ public class UserController {
     }
 
     private final ShopRepository repo;
+    private final UserCache users;
     private final String instance;
 
-    public UserController(ShopRepository repo, ServiceProperties props) {
+    public UserController(ShopRepository repo, UserCache users, ServiceProperties props) {
         this.repo = repo;
+        this.users = users;
         this.instance = props.instanceId();
     }
 
-    /** Primary key lookup: fast from the start. */
+    /** Primary key lookup, through this backend's LRU cache. X-Cache says whether Postgres was asked. */
     @GetMapping("/users/{id}")
     public ResponseEntity<UserView> user(@PathVariable long id) {
-        return ResponseEntity.of(repo.findUser(id).map(this::view));
+        UserCache.Lookup found = users.find(id);
+        String cache = found.hit() ? "HIT" : "MISS";
+        return found.user()
+                .map(u -> ResponseEntity.ok().header("X-Cache", cache).body(view(u)))
+                .orElseGet(() -> ResponseEntity.notFound().header("X-Cache", cache).build());
     }
 
     /** Search by email: a full table scan until the email column has an index. */

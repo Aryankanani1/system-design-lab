@@ -3,6 +3,7 @@ package com.lab.backend;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -27,10 +28,14 @@ class ShopApiTest {
     @Autowired
     JdbcClient jdbc;
 
+    @Autowired
+    UserCache userCache;
+
     // Three users, two products, three orders. User 1 spent 2,500 over 2 orders, user 2 spent 1,500,
     // user 3 has none. Product 2 has 1 item left.
     @BeforeEach
     void data() {
+        userCache.clear();                                                   // the Spring context, and its cache, outlive each test
         jdbc.sql("TRUNCATE orders, products, users RESTART IDENTITY CASCADE").update();
         jdbc.sql("""
                 INSERT INTO users (id, name, email, created_at) VALUES
@@ -112,6 +117,46 @@ class ShopApiTest {
 
         assertThat(join.replace("\"join\"", "").replaceAll("\"queries\":\\d+", ""))
                 .isEqualTo(loop.replace("\"loop\"", "").replaceAll("\"queries\":\\d+", ""));
+    }
+
+    // --- the in-process LRU cache in front of /users/{id}
+
+    @Test
+    void theSecondLookupIsAHitAndDoesNotSeeChangesInPostgres() throws Exception {
+        mvc.perform(get("/users/2")).andExpect(header().string("X-Cache", "MISS"));
+        mvc.perform(get("/users/2"))
+                .andExpect(header().string("X-Cache", "HIT"))
+                .andExpect(jsonPath("$.name").value("User 2"));
+
+        jdbc.sql("UPDATE users SET name = 'Renamed' WHERE id = 2").update();
+
+        mvc.perform(get("/users/2"))                                          // stale: no TTL, no invalidation yet
+                .andExpect(header().string("X-Cache", "HIT"))
+                .andExpect(jsonPath("$.name").value("User 2"));
+    }
+
+    @Test
+    void unknownUsersAreNeverCached() throws Exception {
+        mvc.perform(get("/users/999")).andExpect(status().isNotFound()).andExpect(header().string("X-Cache", "MISS"));
+        mvc.perform(get("/users/999")).andExpect(status().isNotFound()).andExpect(header().string("X-Cache", "MISS"));
+
+        assertThat(userCache.stats().size()).isZero();
+    }
+
+    @Test
+    void cacheStatsCountHitsAndMisses() throws Exception {
+        mvc.perform(get("/users/1"));                                         // miss
+        mvc.perform(get("/users/1"));                                         // hit
+        mvc.perform(get("/users/1"));                                         // hit
+        mvc.perform(get("/users/3"));                                         // miss
+
+        mvc.perform(get("/cache/stats"))
+                .andExpect(jsonPath("$.users.hits").value(2))
+                .andExpect(jsonPath("$.users.misses").value(2))
+                .andExpect(jsonPath("$.users.hitRatio").value(0.5))
+                .andExpect(jsonPath("$.users.size").value(2))
+                .andExpect(jsonPath("$.users.capacity").value(10000))
+                .andExpect(jsonPath("$.servedBy").value("test-1"));
     }
 
     // --- the transaction

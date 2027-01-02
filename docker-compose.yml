@@ -20,10 +20,11 @@ x-backend: &backend
     postgres:
       condition: service_healthy
 
-x-db: &db
+x-backend-env: &backend-env
   DB_HOST: postgres
   DB_PORT: 5432
   DB_POOL_SIZE: ${DB_POOL_SIZE:-10}       # HikariCP connections per backend; try DB_POOL_SIZE=40 docker compose up -d
+  USER_CACHE_CAPACITY: ${USER_CACHE_CAPACITY:-10000}   # users in each backend's LRU cache; 1 = effectively off
 
 services:
   postgres:
@@ -52,7 +53,7 @@ services:
     <<: *backend
     container_name: backend-1
     environment:
-      <<: *db
+      <<: *backend-env
       INSTANCE_ID: backend-1
     ports:
       - "9001:8080"
@@ -61,7 +62,7 @@ services:
     <<: *backend
     container_name: backend-2
     environment:
-      <<: *db
+      <<: *backend-env
       INSTANCE_ID: backend-2
     ports:
       - "9002:8080"
@@ -70,7 +71,7 @@ services:
     <<: *backend
     container_name: backend-3
     environment:
-      <<: *db
+      <<: *backend-env
       INSTANCE_ID: backend-3
     ports:
       - "9003:8080"

@@ -25,3 +25,5 @@ spring:
 lab:
   # Override per container with the INSTANCE_ID environment variable.
   instance-id: ${INSTANCE_ID:local}
+  # Users kept in each backend's in-process LRU cache (10% of the 100,000 users).
+  user-cache-capacity: ${USER_CACHE_CAPACITY:10000}
